@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import VisibilityOutlined from '@mui/icons-material/VisibilityOutlined';
 import Alert from '@mui/material/Alert';
@@ -27,6 +27,7 @@ import {
   FINANCIAL_TRANSACTION_TYPES,
   FINANCIAL_TRANSACTION_TYPE_LABELS
 } from 'common/constants';
+import { apiRequest } from 'api/client';
 import { useSociety } from 'contexts/SocietyContext';
 import MainCard from 'ui-component/cards/MainCard';
 import ResponsiveTable from 'ui-component/ResponsiveTable';
@@ -41,6 +42,7 @@ export default function Expenses() {
   const {
     currentUser,
     currentSociety,
+    activeSocietyId,
     currentYear,
     bills,
     expenses,
@@ -56,14 +58,52 @@ export default function Expenses() {
   const [form, setForm] = useState(emptyTransaction);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  // Residents only receive their own bills, so society-wide maintenance totals come from the server.
+  const [serverMonthly, setServerMonthly] = useState(null);
+  const [serverStatement, setServerStatement] = useState(null);
+  const [monthlyFailed, setMonthlyFailed] = useState(false);
+  const [statementFailed, setStatementFailed] = useState(false);
+  const canViewFinance = isAdmin || Boolean(currentSociety.expensesVisibleToResidents);
 
+  useEffect(() => {
+    if (!canViewFinance) return undefined;
+    let active = true;
+    apiRequest(`/finances/monthly?year=${currentYear}`, { societyId: activeSocietyId, silent: true })
+      .then((result) => {
+        if (!active) return;
+        setServerMonthly(Object.fromEntries(result.months.map((item) => [item.month, item.maintenanceIncome])));
+        setMonthlyFailed(false);
+      })
+      .catch(() => active && setMonthlyFailed(true));
+    return () => {
+      active = false;
+    };
+  }, [canViewFinance, currentYear, activeSocietyId, bills]);
+
+  useEffect(() => {
+    setServerStatement(null);
+    setStatementFailed(false);
+    if (!statementMonth || !canViewFinance) return undefined;
+    let active = true;
+    apiRequest(`/finances/statement?month=${statementMonth}`, { societyId: activeSocietyId, silent: true })
+      .then((result) => active && setServerStatement({ month: statementMonth, ...result }))
+      .catch(() => active && setStatementFailed(true));
+    return () => {
+      active = false;
+    };
+  }, [canViewFinance, statementMonth, activeSocietyId, bills]);
+
+  // Show a dash until the society-wide totals arrive (the local figure only covers the resident's own bills).
+  const maintenanceLoading = canViewFinance && !serverMonthly && !monthlyFailed;
   const monthlySummaries = useMemo(
     () =>
       Array.from({ length: 12 }, (_, index) => {
         const month = `${currentYear}-${String(index + 1).padStart(2, '0')}`;
-        const maintenanceIncome = bills
-          .filter((bill) => bill.status === 'paid' && paymentMonth(bill) === month)
-          .reduce((total, bill) => total + Number(bill.amount), 0);
+        const maintenanceIncome =
+          serverMonthly?.[month] ??
+          (maintenanceLoading ? 0 : bills
+            .filter((bill) => bill.status === 'paid' && paymentMonth(bill) === month)
+            .reduce((total, bill) => total + Number(bill.amount), 0));
         const monthTransactions = expenses.filter((transaction) => transaction.date.startsWith(month));
         const otherIncome = monthTransactions
           .filter((transaction) => transactionType(transaction) === FINANCIAL_TRANSACTION_TYPES.INCOME)
@@ -74,7 +114,7 @@ export default function Expenses() {
 
         return { month, maintenanceIncome, otherIncome, expenseTotal };
       }),
-    [bills, currentYear, expenses]
+    [bills, currentYear, expenses, serverMonthly, maintenanceLoading]
   );
   const yearTotals = useMemo(
     () =>
@@ -90,10 +130,12 @@ export default function Expenses() {
   );
   const statement = useMemo(() => {
     if (!statementMonth) return null;
+    if (canViewFinance && serverStatement?.month !== statementMonth && !statementFailed) return null; // wait for society-wide figures
 
     const paidBills = bills.filter((bill) => bill.status === 'paid');
     const earlierTransactions = expenses.filter((transaction) => transaction.date.slice(0, 7) < statementMonth);
-    const openingBalance =
+    const serverRow = serverStatement?.month === statementMonth ? serverStatement : null;
+    const localOpeningBalance =
       paidBills
         .filter((bill) => paymentMonth(bill) < statementMonth)
         .reduce((total, bill) => total + Number(bill.amount), 0) +
@@ -105,9 +147,12 @@ export default function Expenses() {
             : -Number(transaction.amount)),
         0
       );
-    const maintenanceIncome = paidBills
+    const openingBalance = serverRow ? serverRow.openingBalance : localOpeningBalance;
+    const localMaintenanceIncome = paidBills
       .filter((bill) => paymentMonth(bill) === statementMonth)
       .reduce((total, bill) => total + Number(bill.amount), 0);
+    const maintenanceRow = serverRow?.rows?.[0];
+    const maintenanceIncome = maintenanceRow ? maintenanceRow.credit : localMaintenanceIncome;
     const otherTransactions = expenses
       .filter((transaction) => transaction.date.startsWith(statementMonth))
       .sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
@@ -120,7 +165,9 @@ export default function Expenses() {
           Number(statementMonth.slice(0, 4)) === new Date().getFullYear()
           ? 'Month to date'
           : 'Month total',
-        title: `Maintenance received (${paidBills.filter((bill) => paymentMonth(bill) === statementMonth).length} payments)`,
+        title:
+          maintenanceRow?.title ??
+          `Maintenance received (${paidBills.filter((bill) => paymentMonth(bill) === statementMonth).length} payments)`,
         credit: maintenanceIncome,
         debit: 0,
         balance
@@ -141,8 +188,8 @@ export default function Expenses() {
       })
     ];
 
-    return { openingBalance, closingBalance: balance, rows };
-  }, [bills, expenses, statementMonth]);
+    return { openingBalance, closingBalance: balance, maintenanceIncome, rows };
+  }, [bills, expenses, statementMonth, serverStatement, statementFailed, canViewFinance]);
 
   const openCreate = () => {
     setEditingTransaction(null);
@@ -229,7 +276,7 @@ export default function Expenses() {
           <>
             <Grid size={{ xs: 12, sm: 6, md: 3 }}>
               <MainCard title="Maintenance income · Current year">
-                <Typography variant="h3">{currency.format(yearTotals.maintenanceIncome)}</Typography>
+                <Typography variant="h3">{maintenanceLoading ? '—' : currency.format(yearTotals.maintenanceIncome)}</Typography>
               </MainCard>
             </Grid>
             <Grid size={{ xs: 12, sm: 6, md: 3 }}>
@@ -292,7 +339,7 @@ export default function Expenses() {
                 {monthlySummaries.map((summary) => (
                   <TableRow key={summary.month} hover>
                     <TableCell>{monthLabel(summary.month)}</TableCell>
-                    <TableCell align="right">{currency.format(summary.maintenanceIncome)}</TableCell>
+                    <TableCell align="right">{maintenanceLoading ? '—' : currency.format(summary.maintenanceIncome)}</TableCell>
                     <TableCell align="right">{currency.format(summary.otherIncome)}</TableCell>
                     <TableCell align="right">{currency.format(summary.expenseTotal)}</TableCell>
                     <TableCell align="center">
@@ -311,7 +358,7 @@ export default function Expenses() {
               <TableFooter>
                 <TableRow>
                   <TableCell><strong>Year total</strong></TableCell>
-                  <TableCell align="right"><strong>{currency.format(yearTotals.maintenanceIncome)}</strong></TableCell>
+                  <TableCell align="right"><strong>{maintenanceLoading ? '—' : currency.format(yearTotals.maintenanceIncome)}</strong></TableCell>
                   <TableCell align="right"><strong>{currency.format(yearTotals.otherIncome)}</strong></TableCell>
                   <TableCell align="right"><strong>{currency.format(yearTotals.expenseTotal)}</strong></TableCell>
                   <TableCell />
@@ -385,6 +432,7 @@ export default function Expenses() {
       <Dialog open={Boolean(statementMonth)} onClose={() => setStatementMonth(null)} fullWidth maxWidth="md">
         <DialogTitle>Bank statement · {statementMonth && monthLabel(statementMonth)}</DialogTitle>
         <DialogContent>
+          {!statement && <Typography color="text.secondary">Loading statement…</Typography>}
           {statement && (
             <Stack spacing={2} sx={{ pt: 1 }}>
               <Grid container spacing={2}>
@@ -441,7 +489,7 @@ export default function Expenses() {
                       </TableRow>
                     ))}
                     {!expenses.some((transaction) => transaction.date.startsWith(statementMonth)) &&
-                      !bills.some((bill) => bill.status === 'paid' && paymentMonth(bill) === statementMonth) && (
+                      !statement.maintenanceIncome && (
                         <TableRow>
                           <TableCell colSpan={isAdmin ? 6 : 5} align="center">No transactions recorded for this month.</TableCell>
                         </TableRow>
