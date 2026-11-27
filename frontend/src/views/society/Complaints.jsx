@@ -33,7 +33,7 @@ import { useSociety } from 'contexts/SocietyContext';
 const emptyRequest = { type: COMPLAINT_TYPES.COMPLAINT, title: '', description: '' };
 
 export default function Complaints() {
-  const { currentUser, users, complaints, createComplaint, updateComplaintStatus, closeOwnComplaint } = useSociety();
+  const { currentUser, complaints, createComplaint, updateComplaintStatus, closeOwnComplaint, usersById } = useSociety();
   const isAdmin = [USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN].includes(currentUser.role);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState(emptyRequest);
@@ -41,7 +41,7 @@ export default function Complaints() {
   const [success, setSuccess] = useState('');
   const visibleRequests = useMemo(
     () =>
-      (isAdmin ? complaints : complaints.filter((complaint) => complaint.userId === currentUser.id)).sort(
+      (isAdmin ? [...complaints] : complaints.filter((complaint) => complaint.userId === currentUser.id)).sort(
         (a, b) => b.createdAt.localeCompare(a.createdAt)
       ),
     [complaints, currentUser.id, isAdmin]
@@ -113,7 +113,7 @@ export default function Complaints() {
             </TableHead>
             <TableBody>
               {visibleRequests.map((complaint) => {
-                const resident = users.find((user) => user.id === complaint.userId);
+                const resident = usersById.get(complaint.userId);
                 return (
                   <TableRow key={complaint.id}>
                     <TableCell>{new Date(complaint.createdAt).toLocaleDateString('en-IN')}</TableCell>

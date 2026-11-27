@@ -4,10 +4,7 @@ export const USER_ROLES = Object.freeze({
   RESIDENT: 'RESIDENT'
 });
 
-export const PAYMENT_METHODS = Object.freeze(['CASH', 'UPI', 'CARD', 'CHEQUE', 'NEFT', 'RTGS', 'OTHER']);
-export const COMPLAINT_TYPES = Object.freeze(['COMPLAINT', 'SUGGESTION']);
-export const COMPLAINT_STATUSES = Object.freeze(['OPEN', 'IN_PROGRESS', 'REJECTED', 'CLOSED', 'COMPLETED']);
-export const FINANCIAL_TRANSACTION_TYPES = Object.freeze(['INCOME', 'EXPENSE']);
+export const FINANCIAL_TRANSACTION_TYPES = Object.freeze({ INCOME: 'INCOME', EXPENSE: 'EXPENSE' });
 
 export const userSelect = {
   id: true,
@@ -37,4 +34,9 @@ export const societySelect = {
   updatedAt: true
 };
 
-export const paymentMethodSchemaValues = PAYMENT_METHODS;
+export const residentSummarySelect = { id: true, name: true, email: true, apartment: true, phone: true };
+
+export const billInclude = {
+  paymentRequest: true,
+  resident: { select: residentSummarySelect }
+};

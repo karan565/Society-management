@@ -1,0 +1,52 @@
+{
+  "brand": {
+    "name": "GharMandal",
+    "logoUrl": "",
+    "brandColour": "#175cd3"
+  },
+  "footer": "This is an automated message. Please do not reply to this email.",
+  "templates": {
+    "payment_verified": {
+      "classic": {
+        "file": "classic-payment_verified.html",
+        "subject": "Payment verified for {{month}}"
+      },
+      "minimal": {
+        "file": "minimal-payment_verified.html",
+        "subject": "Payment receipt for {{month}}"
+      },
+      "branded": {
+        "file": "branded-payment_verified.html",
+        "subject": "{{brandName}}: payment verified"
+      }
+    },
+    "payment_under_review": {
+      "classic": {
+        "file": "classic-payment_under_review.html",
+        "subject": "Your payment is under review"
+      },
+      "minimal": {
+        "file": "minimal-payment_under_review.html",
+        "subject": "Payment review update"
+      },
+      "branded": {
+        "file": "branded-payment_under_review.html",
+        "subject": "{{brandName}}: payment under review"
+      }
+    },
+    "payment_not_found": {
+      "classic": {
+        "file": "classic-payment_not_found.html",
+        "subject": "We could not confirm your payment"
+      },
+      "minimal": {
+        "file": "minimal-payment_not_found.html",
+        "subject": "Payment confirmation update"
+      },
+      "branded": {
+        "file": "branded-payment_not_found.html",
+        "subject": "{{brandName}}: payment not confirmed yet"
+      }
+    }
+  }
+}

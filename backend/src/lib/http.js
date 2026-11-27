@@ -26,8 +26,9 @@ export const validate = (schema, source = 'body') => (req, _res, next) => {
   next();
 };
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 export const parseId = (value, label = 'id') => {
-  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-  if (!uuid.test(value || '')) throw new AppError(400, `A valid ${label} is required.`, 'INVALID_ID');
+  if (!UUID_PATTERN.test(value || '')) throw new AppError(400, `A valid ${label} is required.`, 'INVALID_ID');
   return value;
 };

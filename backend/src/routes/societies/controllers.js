@@ -4,7 +4,12 @@ import { prisma } from '../../db.js';
 import { writeAudit } from '../../lib/audit.js';
 import { societySelect, USER_ROLES } from '../../lib/constants.js';
 import { AppError, parseId } from '../../lib/http.js';
+import { BCRYPT_ROUNDS } from '../../lib/security.js';
 import { serializeSociety, serializeUser } from '../../lib/serializers.js';
+import { revokeSocietySessions } from '../../services/sessions.js';
+
+const updateAction = (isActive) =>
+  isActive === false ? 'society.deactivated' : isActive === true ? 'society.activated' : 'society.updated';
 
 export async function getCurrentSociety(req, res) {
   const society = await prisma.society.findUnique({ where: { id: req.societyId }, select: societySelect });
@@ -37,7 +42,7 @@ export async function listSocieties(_req, res) {
 }
 
 export async function createSociety(req, res) {
-  const passwordHash = await bcrypt.hash(req.body.chairmanPassword, 12);
+  const passwordHash = await bcrypt.hash(req.body.chairmanPassword, BCRYPT_ROUNDS);
   const createdAt = new Date();
   const maintenanceEffectiveFrom = createdAt.toISOString().slice(0, 7);
   const result = await prisma.$transaction(async (tx) => {
@@ -96,20 +101,12 @@ export async function updateSociety(req, res) {
       select: societySelect
     });
     if (req.body.isActive === false) {
-      await tx.session.updateMany({
-        where: { user: { is: { societyId } }, revokedAt: null },
-        data: { revokedAt: new Date() }
-      });
+      await revokeSocietySessions(societyId, tx);
     }
     await writeAudit(tx, {
       societyId,
       actorId: req.user.id,
-      action:
-        req.body.isActive === false
-          ? 'society.deactivated'
-          : req.body.isActive === true
-            ? 'society.activated'
-            : 'society.updated',
+      action: updateAction(req.body.isActive),
       entityType: 'Society',
       entityId: societyId,
       metadata: req.body
@@ -127,10 +124,7 @@ export async function deactivateSociety(req, res) {
       data: { isActive: false },
       select: societySelect
     });
-    await tx.session.updateMany({
-      where: { user: { is: { societyId } }, revokedAt: null },
-      data: { revokedAt: new Date() }
-    });
+    await revokeSocietySessions(societyId, tx);
     await writeAudit(tx, {
       societyId,
       actorId: req.user.id,

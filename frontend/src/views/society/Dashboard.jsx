@@ -20,9 +20,8 @@ import ResponsiveTable from 'ui-component/ResponsiveTable';
 import { COMPLAINT_STATUSES, USER_ROLES } from 'common/constants';
 import { useSociety } from 'contexts/SocietyContext';
 import { downloadMaintenanceReceipt } from 'utils/maintenanceReceipt';
+import { currency, monthLabel } from 'utils/format';
 
-const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
-const monthLabel = (month) => new Date(`${month}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 
 function SummaryCard({ label, value, caption, icon, color = 'primary' }) {
   return (
@@ -52,7 +51,7 @@ function SummaryCard({ label, value, caption, icon, color = 'primary' }) {
 SummaryCard.propTypes = {};
 
 export default function SocietyDashboard() {
-  const { currentUser, users, bills, availableFund, complaints, currentSociety, societies } = useSociety();
+  const { currentUser, users, bills, availableFund, complaints, currentSociety, societies, usersById } = useSociety();
   if (!currentSociety) {
     return (
       <Stack spacing={2}>
@@ -221,7 +220,7 @@ export default function SocietyDashboard() {
             </TableHead>
             <TableBody>
               {latestBills.map((bill) => {
-                const resident = users.find((user) => user.id === bill.userId);
+                const resident = usersById.get(bill.userId);
                 return (
                   <TableRow key={bill.id}>
                     {!isResident && (

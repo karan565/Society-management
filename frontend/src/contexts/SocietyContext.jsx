@@ -2,55 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import PropTypes from 'prop-types';
 import { ADMIN_ROLES, USER_ROLES } from 'common/constants';
 import { apiRequest, refreshSession, setAccessToken, withApiActivity } from 'api/client';
-import { buildMaintenanceEntries } from 'utils/maintenanceEntries';
+import { createWorkspaceActions } from './society/actions';
+import { getStoredSocietyId, storeSocietyId } from './society/storage';
+import { emptyWorkspace, fetchWorkspace } from './society/workspace';
 
 const SocietyContext = createContext(null);
-
-function emptyWorkspace() {
-  return {
-    societies: [],
-    currentSociety: null,
-    users: [],
-    allUsers: [],
-    bills: [],
-    revertedPayments: [],
-    expenses: [],
-    availableFund: 0,
-    complaints: [],
-    currentYear: new Date().getFullYear()
-  };
-}
-
-function societyRequestOptions(societyId) {
-  return societyId ? { societyId } : {};
-}
-
-function storedSocietyKey(userId) {
-  return `society-management:active-society:${userId}`;
-}
-
-function getStoredSocietyId(user) {
-  if (user?.role !== USER_ROLES.SUPER_ADMIN || typeof window === 'undefined') return null;
-
-  try {
-    return window.localStorage.getItem(storedSocietyKey(user.id));
-  } catch (error) {
-    console.warn('Could not restore the selected society from local storage:', error);
-    return null;
-  }
-}
-
-function storeSocietyId(user, societyId) {
-  if (user?.role !== USER_ROLES.SUPER_ADMIN || typeof window === 'undefined') return;
-
-  try {
-    const key = storedSocietyKey(user.id);
-    if (societyId) window.localStorage.setItem(key, societyId);
-    else window.localStorage.removeItem(key);
-  } catch (error) {
-    console.warn('Could not save the selected society to local storage:', error);
-  }
-}
 
 export function SocietyProvider({ children }) {
   const [workspace, setWorkspace] = useState(emptyWorkspace);
@@ -69,6 +25,7 @@ export function SocietyProvider({ children }) {
     setWorkspaceError('');
   }, []);
 
+  /** API request that signs the user out when the session can no longer be refreshed. */
   const request = useCallback(
     async (path, options = {}) => {
       try {
@@ -88,84 +45,12 @@ export function SocietyProvider({ children }) {
       setWorkspaceError('');
 
       try {
-        const workspaceRequest = (path, options = {}) => request(path, { ...options, loadingMessage });
-        let societies = [];
-        let allUsers = [];
-        let currentSociety = null;
-        let selectedSocietyId = null;
-
-        if (user.role === USER_ROLES.SUPER_ADMIN) {
-          const [societiesResult, usersResult] = await Promise.all([
-            workspaceRequest('/societies'),
-            workspaceRequest('/users')
-          ]);
-          societies = societiesResult.societies;
-          allUsers = usersResult.users;
-          const activeSocieties = societies.filter((society) => society.isActive !== false);
-          selectedSocietyId =
-            activeSocieties.find((society) => society.id === preferredSocietyId)?.id ||
-            activeSocieties[0]?.id ||
-            null;
-
-          if (selectedSocietyId) {
-            const result = await workspaceRequest(
-              '/societies/current',
-              societyRequestOptions(selectedSocietyId)
-            );
-            currentSociety = result.society;
-          }
-        } else {
-          const result = await workspaceRequest('/societies/current');
-          currentSociety = result.society;
-          selectedSocietyId = currentSociety.id;
-          societies = [currentSociety];
-        }
-
-        if (!currentSociety) {
-          setWorkspace({
-            ...emptyWorkspace(),
-            societies,
-            allUsers,
-            currentYear: new Date().getFullYear()
-          });
-          setActiveSocietyId(null);
-          storeSocietyId(user, null);
-          return;
-        }
-
-        const scope = societyRequestOptions(selectedSocietyId);
-        const usersPromise =
-          user.role === USER_ROLES.RESIDENT
-            ? Promise.resolve({ users: [user] })
-            : workspaceRequest('/users', scope);
-        const transactionsPromise =
-          user.role === USER_ROLES.RESIDENT && !currentSociety.expensesVisibleToResidents
-            ? Promise.resolve({ transactions: [] })
-            : workspaceRequest('/finances/transactions', scope);
-
-        const [usersResult, billsResult, complaintsResult, balanceResult, transactionsResult] =
-          await Promise.all([
-            usersPromise,
-            workspaceRequest(`/maintenance/bills?year=${new Date().getFullYear()}`, scope),
-            workspaceRequest('/complaints', scope),
-            workspaceRequest('/finances/balance', scope),
-            transactionsPromise
-          ]);
-
-        const users = usersResult.users;
-        const bills = buildMaintenanceEntries(users, currentSociety, billsResult.bills);
-        setWorkspace({
-          societies,
-          currentSociety,
-          users,
-          allUsers: user.role === USER_ROLES.SUPER_ADMIN ? allUsers : users,
-          bills,
-          revertedPayments: billsResult.revertedPayments || [],
-          expenses: transactionsResult.transactions,
-          availableFund: balanceResult.availableFund,
-          complaints: complaintsResult.complaints,
-          currentYear: billsResult.currentYear
-        });
+        const { workspace: nextWorkspace, selectedSocietyId } = await fetchWorkspace(
+          user,
+          preferredSocietyId,
+          (path, options = {}) => request(path, { ...options, ...(loadingMessage === null ? { silent: true } : { loadingMessage }) })
+        );
+        setWorkspace(nextWorkspace);
         setActiveSocietyId(selectedSocietyId);
         storeSocietyId(user, selectedSocietyId);
       } catch (error) {
@@ -209,9 +94,14 @@ export function SocietyProvider({ children }) {
     void initialize();
   }, [initialize]);
 
-  const refreshWorkspace = useCallback(async () => {
+  const refreshWorkspace = useCallback(async (options) => {
+    const silent = options?.silent === true; // may also be called with a click event
     try {
       if (!currentUser) return await initialize();
+      if (silent) {
+        await loadWorkspace(currentUser, activeSocietyId, null);
+        return;
+      }
       await withApiActivity('Refreshing your Society Data…', () =>
         loadWorkspace(currentUser, activeSocietyId, 'Refreshing your Society Data…')
       );
@@ -220,9 +110,20 @@ export function SocietyProvider({ children }) {
     }
   }, [activeSocietyId, currentUser, initialize, loadWorkspace]);
 
+  // O(1) member lookups for views (instead of `users.find(...)` inside render loops and sort comparators).
+  const usersById = useMemo(() => new Map(workspace.users.map((user) => [user.id, user])), [workspace.users]);
+
+  // Mutations only change when the active society / user changes.
+  const actions = useMemo(
+    () => createWorkspaceActions({ request, runWorkspaceMutation, societyId: activeSocietyId }),
+    [activeSocietyId, request, runWorkspaceMutation]
+  );
+
   const value = useMemo(
     () => ({
       ...workspace,
+      ...actions,
+      usersById,
       currentUser,
       activeSocietyId,
       isInitializing,
@@ -254,11 +155,7 @@ export function SocietyProvider({ children }) {
         let logoutError;
         try {
           await withApiActivity('Signing you out…', () =>
-            apiRequest('/auth/logout', {
-              method: 'POST',
-              auth: false,
-              loadingMessage: 'Signing you out…'
-            })
+            apiRequest('/auth/logout', { method: 'POST', auth: false, loadingMessage: 'Signing you out…' })
           );
         } catch (error) {
           logoutError = error;
@@ -286,35 +183,6 @@ export function SocietyProvider({ children }) {
           return result.society;
         });
       },
-      async createUser({ name, email, role, title, apartment, phone, password }) {
-        const result = await runWorkspaceMutation('Adding member…', () =>
-          request('/users', {
-            ...societyRequestOptions(activeSocietyId),
-            method: 'POST',
-            body: { name, email, role, title, apartment, phone, password },
-            loadingMessage: 'Adding member…'
-          })
-        );
-        return result.user;
-      },
-      async setUserActive(userId, isActive) {
-        await runWorkspaceMutation('Updating member access…', () =>
-          request(`/users/${userId}/access`, {
-            ...societyRequestOptions(activeSocietyId),
-            method: 'PATCH',
-            body: { isActive: Boolean(isActive) },
-            loadingMessage: 'Updating member access…'
-          })
-        );
-      },
-      async resetUserPassword(userId, password) {
-        await request(`/users/${userId}/password`, {
-          ...societyRequestOptions(activeSocietyId),
-          method: 'PUT',
-          body: { password },
-          loadingMessage: 'Resetting member password…'
-        });
-      },
       async changePassword(currentPassword, newPassword) {
         const result = await request('/auth/change-password', {
           method: 'POST',
@@ -324,134 +192,23 @@ export function SocietyProvider({ children }) {
         clearSession();
         return result;
       },
-      async setMaintenance(month, amount, _actor, applyPermanently = false) {
-        return runWorkspaceMutation('Updating maintenance schedule…', () =>
-          request('/maintenance/schedule', {
-            ...societyRequestOptions(activeSocietyId),
-            method: 'POST',
-            body: { month, amount, applyPermanently },
-            loadingMessage: 'Updating maintenance schedule…'
-          })
-        );
-      },
-      async submitPaymentRequest(bill, paymentDetails) {
-        const result = await runWorkspaceMutation('Submitting payment request…', () =>
-          request('/maintenance/bills/payment-request', {
-            ...societyRequestOptions(activeSocietyId),
-            method: 'POST',
-            body: { ...paymentDetails, month: bill.month },
-            loadingMessage: 'Submitting payment request…'
-          })
-        );
-        return result.paymentRequest;
-      },
-      async acceptPaymentRequest(billId) {
-        await runWorkspaceMutation('Approving payment request…', () =>
-          request(`/maintenance/bills/${billId}/accept-payment-request`, {
-            ...societyRequestOptions(activeSocietyId),
-            method: 'POST',
-            loadingMessage: 'Approving payment request…'
-          })
-        );
-      },
-      async markBillPaid(bill, paymentDetails) {
-        await runWorkspaceMutation('Recording bill payment…', () =>
-          request('/maintenance/bills/mark-paid', {
-            ...societyRequestOptions(activeSocietyId),
-            method: 'POST',
-            body: { ...paymentDetails, userId: bill.userId, month: bill.month },
-            loadingMessage: 'Recording bill payment…'
-          })
-        );
-      },
-      async revertBillPayment(billId) {
-        await runWorkspaceMutation('Reverting bill payment…', () =>
-          request(`/maintenance/bills/${billId}/revert-payment`, {
-            ...societyRequestOptions(activeSocietyId),
-            method: 'POST',
-            loadingMessage: 'Reverting bill payment…'
-          })
-        );
-      },
-      async addExpense(transaction) {
-        const result = await runWorkspaceMutation('Adding expense…', () =>
-          request('/finances/transactions', {
-            ...societyRequestOptions(activeSocietyId),
-            method: 'POST',
-            body: transaction,
-            loadingMessage: 'Adding expense…'
-          })
-        );
-        return result.transaction;
-      },
-      async updateExpense(transactionId, transaction) {
-        const result = await runWorkspaceMutation('Updating expense…', () =>
-          request(`/finances/transactions/${transactionId}`, {
-            ...societyRequestOptions(activeSocietyId),
-            method: 'PATCH',
-            body: transaction,
-            loadingMessage: 'Updating expense…'
-          })
-        );
-        return result.transaction;
-      },
-      async setExpensesVisibleToResidents(visible) {
-        await runWorkspaceMutation('Updating expense visibility…', () =>
-          request('/societies/current/finance-visibility', {
-            ...societyRequestOptions(activeSocietyId),
-            method: 'PATCH',
-            body: { visible: Boolean(visible) },
-            loadingMessage: 'Updating expense visibility…'
-          })
-        );
-      },
-      async createComplaint(complaint) {
-        const result = await runWorkspaceMutation('Submitting complaint…', () =>
-          request('/complaints', {
-            ...societyRequestOptions(activeSocietyId),
-            method: 'POST',
-            body: complaint,
-            loadingMessage: 'Submitting complaint…'
-          })
-        );
-        return result.complaint;
-      },
-      async updateComplaintStatus(complaintId, status) {
-        await runWorkspaceMutation('Updating complaint status…', () =>
-          request(`/complaints/${complaintId}/status`, {
-            ...societyRequestOptions(activeSocietyId),
-            method: 'PATCH',
-            body: { status },
-            loadingMessage: 'Updating complaint status…'
-          })
-        );
-      },
-      async closeOwnComplaint(complaintId) {
-        await runWorkspaceMutation('Closing your complaint…', () =>
-          request(`/complaints/${complaintId}/status`, {
-            ...societyRequestOptions(activeSocietyId),
-            method: 'PATCH',
-            body: { status: 'closed' },
-            loadingMessage: 'Closing your complaint…'
-          })
-        );
-      },
       isAdmin: Boolean(currentUser && ADMIN_ROLES.includes(currentUser.role))
     }),
     [
-      activeSocietyId,
+      actions,
       clearSession,
       currentUser,
+      activeSocietyId,
       initialize,
+      initializationError,
       isInitializing,
       isWorkspaceLoading,
       loadWorkspace,
       refreshWorkspace,
       request,
-      runWorkspaceMutation,
+      usersById,
       workspace,
-      workspaceError,
-      initializationError
+      workspaceError
     ]
   );
 

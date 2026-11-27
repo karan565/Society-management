@@ -6,7 +6,7 @@ import Modal from '@mui/material/Modal';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 
-import { getApiActivitySnapshot, subscribeToApiActivity } from 'api/client';
+import { getApiActivitySnapshot, subscribeToApiActivity } from 'api/activity';
 
 export default function ApiRequestOverlay() {
   const { activeRequestCount, loadingMessage } = useSyncExternalStore(

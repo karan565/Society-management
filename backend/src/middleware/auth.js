@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 import { prisma } from '../db.js';
 import { userSelect } from '../lib/constants.js';
+import { DAY_MS } from '../lib/security.js';
 import { AppError, asyncHandler } from '../lib/http.js';
 
 export const REFRESH_COOKIE = 'society_refresh';
@@ -35,6 +36,14 @@ export function refreshCookieOptions() {
     path: '/api/auth',
     ...(config.cookieDomain ? { domain: config.cookieDomain } : {})
   };
+}
+
+export function setRefreshCookie(res, token) {
+  res.cookie(REFRESH_COOKIE, token, { ...refreshCookieOptions(), maxAge: config.refreshTokenDays * DAY_MS });
+}
+
+export function clearRefreshCookie(res) {
+  res.clearCookie(REFRESH_COOKIE, refreshCookieOptions());
 }
 
 export const requireAuth = asyncHandler(async (req, _res, next) => {

@@ -58,6 +58,14 @@ enum MaintenancePaymentStatus {
   REVERTED
 }
 
+enum UpiSessionStatus {
+  ACTIVE
+  SUBMITTED
+  VERIFIED
+  UNVERIFIED
+  EXPIRED
+}
+
 model Society {
   id                         String                       @id @default(uuid()) @db.Uuid
   name                       String                       @db.VarChar(160)
@@ -75,6 +83,7 @@ model Society {
   transactions               FinancialTransaction[]
   complaints                 Complaint[]
   auditLogs                  AuditLog[]
+  upiSessions                UpiPaymentSession[]
 
   @@index([isActive])
 }
@@ -105,6 +114,7 @@ model User {
   updatedTransactions FinancialTransaction[] @relation("TransactionUpdater")
   complaints         Complaint[]
   auditLogs          AuditLog[]              @relation("AuditActor")
+  upiSessions        UpiPaymentSession[]
 
   @@index([societyId, role])
   @@index([societyId, isActive])
@@ -161,6 +171,8 @@ model MaintenanceBill {
   acceptedBy            User?                @relation("BillPaymentAcceptor", fields: [paymentAcceptedById], references: [id], onDelete: SetNull)
   paymentRequest        PaymentRequest?
   paymentRecords        MaintenancePayment[]
+  upiSessions           UpiPaymentSession[]
+  upiReview             UpiReview?
 
   @@unique([societyId, userId, month])
   @@index([societyId, month, status])
@@ -182,6 +194,7 @@ model PaymentRequest {
   bill           MaintenanceBill       @relation(fields: [billId], references: [id], onDelete: Cascade)
   submittedBy    User                  @relation("PaymentRequestSubmitter", fields: [submittedById], references: [id], onDelete: Restrict)
   reviewedBy     User?                 @relation("PaymentRequestReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  upiSession     UpiPaymentSession?
 
   @@index([status, submittedAt])
 }
@@ -204,6 +217,8 @@ model MaintenancePayment {
   createdAt      DateTime                @default(now())
   bill           MaintenanceBill?        @relation(fields: [billId], references: [id], onDelete: SetNull)
   recordedBy     User?                   @relation("PaymentRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
+  bankCredit     BankCredit?
+  upiSession     UpiPaymentSession?
 
   @@index([billId, status])
   @@index([paidAt, status])
@@ -261,4 +276,100 @@ model AuditLog {
 
   @@index([societyId, createdAt])
   @@index([actorId, createdAt])
+}
+
+model UpiSlot {
+  id          String   @id @default(uuid()) @db.Uuid
+  payeeUpiId  String   @db.VarChar(320)
+  slot        Int
+  sessionId   String?  @unique @db.Uuid
+  reservedUntil DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([payeeUpiId, slot])
+  @@index([payeeUpiId, reservedUntil])
+}
+
+model UpiPaymentSession {
+  id                    String          @id @default(uuid()) @db.Uuid
+  societyId             String          @db.Uuid
+  userId                String          @db.Uuid
+  billId                String          @db.Uuid
+  paymentRequestId      String?         @unique @db.Uuid
+  paymentId             String?         @unique @db.Uuid
+  payeeUpiId            String          @db.VarChar(320)
+  month                 String          @db.VarChar(7)
+  basePaise             Int
+  totalPaise            Int
+  slot                  Int
+  flow                  String          @db.VarChar(20)
+  upiLink               String          @db.Text
+  upiLinkNoTr           String          @db.Text
+  qrDataUrl             String          @db.Text
+  status                UpiSessionStatus @default(ACTIVE)
+  transactionId         String?         @db.VarChar(60)
+  createdAt             DateTime        @default(now())
+  expiresAt             DateTime
+  releaseAt             DateTime
+  submittedAt           DateTime?
+  verifyAt              DateTime?
+  attempts              Int             @default(0)
+  lastCheckedAt          DateTime?
+  workerLeaseToken      String?         @db.Uuid
+  workerLeaseUntil      DateTime?
+  needsManualReview     Boolean         @default(false)
+  reviewReason          String?         @db.VarChar(80)
+  society               Society         @relation(fields: [societyId], references: [id], onDelete: Cascade)
+  resident              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bill                  MaintenanceBill @relation(fields: [billId], references: [id], onDelete: Cascade)
+  paymentRequest        PaymentRequest? @relation(fields: [paymentRequestId], references: [id], onDelete: SetNull)
+  payment               MaintenancePayment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([status, verifyAt])
+  @@index([status, releaseAt])
+  @@index([societyId, userId, billId, status])
+  @@index([needsManualReview, createdAt])
+}
+
+model BankCredit {
+  id                    String             @id @default(uuid()) @db.Uuid
+  gmailMessageId        String             @unique @db.VarChar(255)
+  utr                   String             @db.VarChar(80)
+  amountPaise           Int
+  senderVpa             String             @default("Unknown") @db.VarChar(320)
+  receivedAt            DateTime
+  consumedByPaymentId   String?            @unique @db.Uuid
+  createdAt             DateTime           @default(now())
+  consumedByPayment     MaintenancePayment? @relation(fields: [consumedByPaymentId], references: [id], onDelete: SetNull)
+
+  @@index([amountPaise, receivedAt])
+  @@index([utr, receivedAt])
+}
+
+model UpiReview {
+  id                String          @id @default(uuid()) @db.Uuid
+  billId            String          @unique @db.Uuid
+  reason            String          @db.VarChar(80)
+  createdAt         DateTime        @default(now())
+  resolvedAt        DateTime?
+  bill              MaintenanceBill @relation(fields: [billId], references: [id], onDelete: Cascade)
+
+  @@index([resolvedAt, createdAt])
+}
+
+model EmailOutbox {
+  id             String   @id @default(uuid()) @db.Uuid
+  to             String   @db.VarChar(320)
+  template       String   @db.VarChar(80)
+  payload        Json
+  status         String   @default("PENDING") @db.VarChar(20)
+  attempts       Int      @default(0)
+  nextAttemptAt  DateTime @default(now())
+  dedupeKey      String   @unique @db.VarChar(255)
+  lastError      String?  @db.VarChar(1000)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([status, nextAttemptAt])
 }

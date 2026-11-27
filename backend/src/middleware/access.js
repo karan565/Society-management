@@ -1,6 +1,6 @@
-import { prisma } from '../db.js';
 import { USER_ROLES } from '../lib/constants.js';
 import { AppError, asyncHandler } from '../lib/http.js';
+import { requireActiveSociety } from '../services/societyScope.js';
 
 export const requireRoles = (...roles) => (req, _res, next) => {
   if (!req.user || !roles.includes(req.user.role)) {
@@ -14,10 +14,7 @@ export const requireSocietyScope = asyncHandler(async (req, _res, next) => {
   if (req.user.role === USER_ROLES.SUPER_ADMIN) {
     const societyId = req.get('x-society-id') || req.params.societyId || req.body?.societyId || req.query.societyId;
     if (!societyId) throw new AppError(400, 'Select a society with the X-Society-Id header.', 'SOCIETY_SCOPE_REQUIRED');
-    const society = await prisma.society.findUnique({ where: { id: societyId }, select: { id: true, isActive: true } });
-    if (!society) throw new AppError(404, 'The selected society does not exist.', 'SOCIETY_NOT_FOUND');
-    if (!society.isActive) throw new AppError(409, 'The selected society is inactive.', 'SOCIETY_INACTIVE');
-    req.societyId = society.id;
+    req.societyId = (await requireActiveSociety(societyId)).id;
     next();
     return;
   }
@@ -26,3 +23,8 @@ export const requireSocietyScope = asyncHandler(async (req, _res, next) => {
   req.societyId = req.user.societyId;
   next();
 });
+
+/** Convenience: roles allowed to manage society data. */
+export const requireAdmin = requireRoles(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN);
+export const requireResident = requireRoles(USER_ROLES.RESIDENT);
+export const requireSuperAdmin = requireRoles(USER_ROLES.SUPER_ADMIN);

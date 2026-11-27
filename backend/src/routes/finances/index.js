@@ -1,22 +1,13 @@
 import { Router } from 'express';
-import { z } from 'zod';
 
 import { requireAuth } from '../../middleware/auth.js';
-import { requireRoles, requireSocietyScope } from '../../middleware/access.js';
-import { USER_ROLES } from '../../lib/constants.js';
+import { requireAdmin, requireSocietyScope } from '../../middleware/access.js';
 import { asyncHandler, validate } from '../../lib/http.js';
-import { dateSchema, positiveAmountSchema } from '../../lib/validation.js';
 import * as controllers from './controllers.js';
+import { transactionIdParams, transactionSchema } from './schemas.js';
 
 const router = Router();
-const transactionSchema = z.object({
-  type: z.enum(['income', 'expense']),
-  title: z.string().trim().min(1).max(160),
-  amount: positiveAmountSchema,
-  date: dateSchema,
-  notes: z.string().trim().max(2000).default('')
-});
-const idParams = z.object({ transactionId: z.string().uuid() });
+const forTransaction = validate(transactionIdParams, 'params');
 
 router.use(requireAuth, requireSocietyScope);
 
@@ -24,25 +15,15 @@ router.get('/balance', asyncHandler(controllers.getBalance));
 router.get('/monthly', asyncHandler(controllers.getMonthlySummary));
 router.get('/statement', asyncHandler(controllers.getStatement));
 router.get('/transactions', asyncHandler(controllers.listTransactions));
-router.get('/transactions/:transactionId', validate(idParams, 'params'), asyncHandler(controllers.getTransaction));
-router.post(
-  '/transactions',
-  requireRoles(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
-  validate(transactionSchema),
-  asyncHandler(controllers.createTransaction)
-);
+router.get('/transactions/:transactionId', forTransaction, asyncHandler(controllers.getTransaction));
+router.post('/transactions', requireAdmin, validate(transactionSchema), asyncHandler(controllers.createTransaction));
 router.patch(
   '/transactions/:transactionId',
-  requireRoles(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
-  validate(idParams, 'params'),
+  requireAdmin,
+  forTransaction,
   validate(transactionSchema),
   asyncHandler(controllers.updateTransaction)
 );
-router.delete(
-  '/transactions/:transactionId',
-  requireRoles(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
-  validate(idParams, 'params'),
-  asyncHandler(controllers.deleteTransaction)
-);
+router.delete('/transactions/:transactionId', requireAdmin, forTransaction, asyncHandler(controllers.deleteTransaction));
 
 export default router;

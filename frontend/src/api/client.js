@@ -1,48 +1,10 @@
+import { getApiActivitySnapshot, subscribeToApiActivity, trackApiRequest, withApiActivity } from './activity';
 import { API_BASE_URL } from './config';
 
 let accessToken = null;
 let refreshInFlight = null;
-let nextRequestId = 0;
-const activeRequests = new Map();
-const apiActivityListeners = new Set();
-let apiActivitySnapshot = { activeRequestCount: 0, loadingMessage: '' };
 
-export function subscribeToApiActivity(listener) {
-  apiActivityListeners.add(listener);
-  return () => apiActivityListeners.delete(listener);
-}
-
-export function getApiActivitySnapshot() {
-  return apiActivitySnapshot;
-}
-
-function publishApiActivity() {
-  const messages = Array.from(activeRequests.values());
-  apiActivitySnapshot = {
-    activeRequestCount: messages.length,
-    loadingMessage: messages[messages.length - 1] || ''
-  };
-  apiActivityListeners.forEach((listener) => listener());
-}
-
-function trackApiRequest(operation, loadingMessage = 'Processing your request…') {
-  const requestId = ++nextRequestId;
-  activeRequests.set(requestId, loadingMessage);
-  publishApiActivity();
-
-  return (async () => {
-    try {
-      return await operation();
-    } finally {
-      activeRequests.delete(requestId);
-      publishApiActivity();
-    }
-  })();
-}
-
-export function withApiActivity(loadingMessage, operation) {
-  return trackApiRequest(operation, loadingMessage);
-}
+export { getApiActivitySnapshot, subscribeToApiActivity, withApiActivity };
 
 export class ApiError extends Error {
   constructor(message, status, code) {
@@ -118,16 +80,16 @@ export function refreshSession(loadingMessage = 'Checking your session…') {
 }
 
 export function apiRequest(path, options = {}) {
-  const { auth, loadingMessage, ...requestOptions } = options;
-  return trackApiRequest(async () => {
+  const { auth, loadingMessage, silent, ...requestOptions } = options;
+  const run = async () => {
     const requiresAuth = auth !== false;
     try {
       return await send(path, requestOptions, requiresAuth ? accessToken : null);
     } catch (error) {
       if (!requiresAuth || error.status !== 401) throw error;
-
       await refreshSession();
       return send(path, requestOptions, accessToken);
     }
-  }, loadingMessage);
+  };
+  return silent ? run() : trackApiRequest(run, loadingMessage);
 }

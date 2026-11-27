@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+
 import MainCard from 'ui-component/cards/MainCard';
 import ResponsiveTable from 'ui-component/ResponsiveTable';
 
@@ -8,11 +10,12 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
+import { currency } from 'utils/format';
 
-const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
 const displayDate = (value) => (value ? new Date(value).toLocaleDateString('en-IN') : '—');
 
 export default function RevertedPaymentHistory({ payments, users, isAdmin }) {
+  const usersById = useMemo(() => new Map(users.map((user) => [user.id, user])), [users]);
   return (
     <MainCard title={`Reverted payment history · ${payments.length}`}>
       {payments.length ? (
@@ -31,7 +34,7 @@ export default function RevertedPaymentHistory({ payments, users, isAdmin }) {
             </TableHead>
             <TableBody>
               {payments.map((payment) => {
-                const resident = users.find((user) => user.id === payment.userId);
+                const resident = usersById.get(payment.userId);
                 return (
                   <TableRow key={payment.id}>
                     {isAdmin && (

@@ -24,9 +24,9 @@ import Typography from '@mui/material/Typography';
 import MainCard from 'ui-component/cards/MainCard';
 import ResponsiveTable from 'ui-component/ResponsiveTable';
 import RevertedPaymentHistory from './RevertedPaymentHistory';
+import { UpiPaymentModal, useUpiPaymentsConfig } from 'features/upi-payments';
+import { currency, monthLabel } from 'utils/format';
 
-const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
-const monthLabel = (month) => new Date(`${month}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 const createEmptyPayment = () => ({
   method: 'UPI',
   paymentDate: new Date().toISOString().slice(0, 10),
@@ -36,8 +36,10 @@ const createEmptyPayment = () => ({
 
 export default function MyMaintenance() {
   const { currentUser, currentSociety, bills, revertedPayments, submitPaymentRequest } = useSociety();
+  const upi = useUpiPaymentsConfig();
   const [historyYear, setHistoryYear] = useState(new Date().getFullYear());
   const [selectedBill, setSelectedBill] = useState(null);
+  const [upiBill, setUpiBill] = useState(null);
   const [paymentDetails, setPaymentDetails] = useState(createEmptyPayment);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -54,6 +56,10 @@ export default function MyMaintenance() {
 
   const openPaymentDialog = (bill) => {
     setError('');
+    if (upi.enabled) {
+      setUpiBill(bill);
+      return;
+    }
     setPaymentDetails(createEmptyPayment());
     setSelectedBill(bill);
   };
@@ -192,7 +198,14 @@ export default function MyMaintenance() {
                 label="Payment method"
                 required
                 value={paymentDetails.method}
-                onChange={(event) => setPaymentDetails({ ...paymentDetails, method: event.target.value, reference: '' })}
+                onChange={(event) => {
+                  if (event.target.value === 'UPI' && upi.enabled) {
+                    setUpiBill(selectedBill);
+                    closePaymentDialog();
+                    return;
+                  }
+                  setPaymentDetails({ ...paymentDetails, method: event.target.value, reference: '' });
+                }}
               >
                 {PAYMENT_METHODS.map((method) => (
                   <MenuItem key={method} value={method}>
@@ -230,6 +243,16 @@ export default function MyMaintenance() {
           </DialogActions>
         </form>
       </Dialog>
+      <UpiPaymentModal
+        bill={upiBill}
+        onClose={() => setUpiBill(null)}
+        onSubmitted={setSuccess}
+        onUseOtherMethod={() => {
+          setPaymentDetails({ ...createEmptyPayment(), method: 'Cash' });
+          setSelectedBill(upiBill);
+          setUpiBill(null);
+        }}
+      />
     </Stack>
   );
 }

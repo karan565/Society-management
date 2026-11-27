@@ -4,7 +4,7 @@ Express API for the society portal. It uses PostgreSQL, Prisma migrations, passw
 
 ## Requirements
 
-- Node.js 20+
+- Node.js 22+
 - PostgreSQL 14+
 
 ## Local setup
@@ -36,6 +36,12 @@ For production, run `npm run db:generate`, `npm run db:migrate`, and then `npm s
 
 For a frontend hosted on a different site, set `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=none`, configure the exact frontend origin, and use HTTPS. Keep refresh tokens out of JavaScript storage. For hosted databases with session-client limits, prefer the provider's transaction-pooler URL for `DATABASE_URL`; keep `DIRECT_URL` for Prisma migrations. The API also caps Prisma's connections with `PRISMA_CONNECTION_LIMIT` (default `3`) per running process.
 
+## Optional UPI QR payments
+
+The UPI QR module is disabled unless `UPI_PAYMENTS_ENABLED=true`. Copy the values in `src/modules/upi-payments/env.example` to the backend environment, set the society's UPI payee ID/name, and configure a signing secret (or use the JWT access secret). The resident payment dialog then offers a short-lived QR and submits the resulting UPI reference as a normal payment request.
+
+Bank-email auto-verification is a separate opt-in: set `UPI_EMAIL_CHECK_ENABLED=true` only after configuring a Gmail OAuth client and refresh token with read-only Gmail access. The admin Maintenance page's **Check transactions** action matches bank email credits and only auto-records an exact amount and UTR match; unclear matches stay pending for manual review. Keep Gmail credentials and signing secrets in the hosting provider's secret environment, never in the frontend.
+
 ## Society scoping and roles
 
 - Super Admin endpoints that operate on one society accept `X-Society-Id: <uuid>`. Super Admin can list societies and users across societies.
@@ -55,6 +61,7 @@ Route modules are grouped under `src/routes/<domain>/`. Each `index.js` declares
 | Societies | `GET/POST /api/societies`; `GET/PATCH/DELETE /api/societies/:societyId`; `GET /api/societies/current`; `PATCH /api/societies/current/finance-visibility` |
 | Users | `GET/POST /api/users`; `PATCH /api/users/me`; `PATCH /api/users/:userId`; `PATCH /api/users/:userId/access`; `PUT /api/users/:userId/password`; `DELETE /api/users/:userId` |
 | Maintenance | `GET /api/maintenance/bills`, `GET /api/maintenance/bills/:billId`; `POST /api/maintenance/schedule`; `POST /api/maintenance/bills/payment-request`, `/api/maintenance/bills/mark-paid`, and bill acceptance/reversal/history endpoints |
+| UPI payments | `GET /api/upi-payments/config`; `POST /api/upi-payments/sessions`, `/sessions/:sessionId/submit`; optional admin-only `POST /api/upi-payments/check-transactions` |
 | Finances | `GET /api/finances/balance`, `/monthly?year=YYYY`, `/statement?month=YYYY-MM`, `/transactions?month=YYYY-MM`, `/transactions/:transactionId`; `POST /api/finances/transactions`; `PATCH/DELETE /api/finances/transactions/:transactionId` |
 | Complaints | `GET/POST /api/complaints`; `GET /api/complaints/:complaintId`; `PATCH /api/complaints/:complaintId/status`; `DELETE /api/complaints/:complaintId` |
 

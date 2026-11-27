@@ -28,9 +28,9 @@ import { PAYMENT_METHODS, PAYMENT_REFERENCE_LABELS, USER_ROLES } from 'common/co
 import { useSociety } from 'contexts/SocietyContext';
 import { maintenanceAmountForMonth } from 'utils/maintenanceEntries';
 import { downloadMaintenanceReceipt } from 'utils/maintenanceReceipt';
+import { CheckTransactionsButton } from 'features/upi-payments';
+import { currency, monthLabel } from 'utils/format';
 
-const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
-const monthLabel = (month) => new Date(`${month}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 const homeCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const createEmptyPayment = () => ({
   method: 'Cash',
@@ -50,7 +50,8 @@ export default function Maintenance() {
     setMaintenance,
     markBillPaid,
     revertBillPayment,
-    acceptPaymentRequest
+    acceptPaymentRequest,
+    usersById
   } = useSociety();
   const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
   const [filterMonth, setFilterMonth] = useState(String(new Date().getMonth() + 1).padStart(2, '0'));
@@ -67,11 +68,11 @@ export default function Maintenance() {
       bills
         .filter((bill) => bill.month === `${filterYear}-${filterMonth}`)
         .sort((a, b) => {
-          const homeA = users.find((user) => user.id === a.userId)?.apartment || '';
-          const homeB = users.find((user) => user.id === b.userId)?.apartment || '';
+          const homeA = usersById.get(a.userId)?.apartment || '';
+          const homeB = usersById.get(b.userId)?.apartment || '';
           return homeCollator.compare(homeA, homeB);
         }),
-    [bills, filterMonth, filterYear, users]
+    [bills, filterMonth, filterYear, usersById]
   );
   const residents = users.filter((user) => user.role === USER_ROLES.RESIDENT);
   const creationMonth = currentSociety?.createdAt?.slice(0, 7) || `${currentYear}-01`;
@@ -261,6 +262,7 @@ export default function Maintenance() {
             spacing={0.75}
             sx={{ flexWrap: 'wrap', justifyContent: 'flex-end', width: { xs: '100%', sm: 'auto' } }}
           >
+              <CheckTransactionsButton />
               <TextField
                 select
                 size="small"
@@ -316,7 +318,7 @@ export default function Maintenance() {
             </TableHead>
             <TableBody>
               {monthBills.map((bill) => {
-                const resident = users.find((user) => user.id === bill.userId);
+                const resident = usersById.get(bill.userId);
                 return (
                   <TableRow key={bill.id}>
                     <TableCell>{resident?.name || 'Resident'}</TableCell>
@@ -441,7 +443,7 @@ export default function Maintenance() {
             <Stack spacing={2} sx={{ pt: 1 }}>
               {error && <Alert severity="error">{error}</Alert>}
               <Typography color="text.secondary">
-                Record payment for {users.find((user) => user.id === paymentBill?.userId)?.name || 'resident'} —{' '}
+                Record payment for {usersById.get(paymentBill?.userId)?.name || 'resident'} —{' '}
                 {paymentBill ? monthLabel(paymentBill.month) : ''} ({paymentBill ? currency.format(paymentBill.amount) : ''}).
               </Typography>
               <TextField

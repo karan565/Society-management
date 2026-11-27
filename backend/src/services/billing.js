@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
 
+import { isFutureDate } from '../lib/dates.js';
 import { AppError } from '../lib/http.js';
-import { mapPaymentMethod } from '../lib/validation.js';
+import { mapPaymentMethod } from '../lib/mappings.js';
 
 const currentYear = () => new Date().getFullYear();
-const asDate = (date) => new Date(`${date}T00:00:00.000Z`);
 
 export function maintenanceAmountForMonth(society, month) {
   const override = society.maintenanceOverrides.find((item) => item.month === month);
@@ -20,7 +20,7 @@ function assertPaymentDetails(details) {
   if (method !== 'CASH' && !details.reference.trim()) {
     throw new AppError(400, `Enter a payment reference for ${details.method}.`, 'PAYMENT_REFERENCE_REQUIRED');
   }
-  if (asDate(details.paymentDate) > asDate(new Date().toISOString().slice(0, 10))) {
+  if (isFutureDate(details.paymentDate)) {
     throw new AppError(400, 'Payment date cannot be in the future.', 'INVALID_PAYMENT_DATE');
   }
   return { ...details, method };

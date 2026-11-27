@@ -1,11 +1,15 @@
 import { prisma } from '../../db.js';
 import { writeAudit } from '../../lib/audit.js';
 import { FINANCIAL_TRANSACTION_TYPES, USER_ROLES } from '../../lib/constants.js';
+import { monthRange, utcDate } from '../../lib/dates.js';
 import { AppError, parseId } from '../../lib/http.js';
 import { serializeTransaction } from '../../lib/serializers.js';
+import { amountOf, getFundBalance, parseMonthParam, summarizeYear } from '../../services/finance.js';
 
-const amountOf = (amount) => Number(amount);
+const TRANSACTION_NOT_FOUND = () =>
+  new AppError(404, 'The financial transaction could not be found.', 'TRANSACTION_NOT_FOUND');
 
+/** Residents may only see finance details when the committee has made them visible. */
 async function assertVisible(req) {
   if (req.user.role !== USER_ROLES.RESIDENT) return;
   const society = await prisma.society.findUnique({
@@ -16,123 +20,77 @@ async function assertVisible(req) {
     throw new AppError(403, 'The society committee has not made financial transaction details visible.', 'FINANCE_DETAILS_HIDDEN');
 }
 
-async function getFundBalance(tx, societyId) {
-  const [payments, transactions] = await Promise.all([
-    tx.maintenancePayment.aggregate({
-      where: { status: 'RECORDED', societyId },
-      _sum: { amount: true }
-    }),
-    tx.financialTransaction.findMany({ where: { societyId }, select: { type: true, amount: true } })
-  ]);
-  return transactions.reduce(
-    (total, transaction) =>
-      total + (transaction.type === FINANCIAL_TRANSACTION_TYPES.INCOME ? amountOf(transaction.amount) : -amountOf(transaction.amount)),
-    amountOf(payments._sum.amount || 0)
-  );
-}
+const writableFields = (body) => ({
+  type: body.type.toUpperCase(),
+  title: body.title,
+  amount: body.amount,
+  date: utcDate(body.date),
+  notes: body.notes
+});
 
-function monthParam(value) {
-  if (typeof value !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(value))
-    throw new AppError(400, 'Choose a month in YYYY-MM format.', 'INVALID_MONTH');
-  return value;
-}
+const auditTransaction = (tx, req, action, id, transaction) =>
+  writeAudit(tx, {
+    societyId: req.societyId,
+    actorId: req.user.id,
+    action,
+    entityType: 'FinancialTransaction',
+    entityId: id,
+    metadata: { type: transaction.type, amount: amountOf(transaction.amount) }
+  });
 
 export async function getBalance(req, res) {
-  const availableFund = await getFundBalance(prisma, req.societyId);
-  res.json({ availableFund, currency: 'INR' });
+  res.json({ availableFund: await getFundBalance(prisma, req.societyId), currency: 'INR' });
 }
 
 export async function getMonthlySummary(req, res) {
   await assertVisible(req);
   const year = req.query.year === undefined ? new Date().getFullYear() : Number(req.query.year);
-  if (!Number.isInteger(year) || year < 2000 || year > 9999)
-    throw new AppError(400, 'Choose a valid year.', 'INVALID_YEAR');
-  const start = new Date(Date.UTC(year, 0, 1));
-  const end = new Date(Date.UTC(year + 1, 0, 1));
+  if (!Number.isInteger(year) || year < 2000 || year > 9999) throw new AppError(400, 'Choose a valid year.', 'INVALID_YEAR');
+  const range = { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) };
   const [payments, transactions] = await Promise.all([
     prisma.maintenancePayment.findMany({
-      where: { status: 'RECORDED', societyId: req.societyId, paidAt: { gte: start, lt: end } },
+      where: { status: 'RECORDED', societyId: req.societyId, paidAt: range },
       select: { amount: true, paidAt: true }
     }),
     prisma.financialTransaction.findMany({
-      where: { societyId: req.societyId, date: { gte: start, lt: end } },
+      where: { societyId: req.societyId, date: range },
       select: { type: true, amount: true, date: true }
     })
   ]);
-  const months = Array.from({ length: 12 }, (_, index) => {
-    const month = `${year}-${String(index + 1).padStart(2, '0')}`;
-    const maintenanceIncome = payments
-      .filter((payment) => payment.paidAt.toISOString().slice(0, 7) === month)
-      .reduce((sum, payment) => sum + amountOf(payment.amount), 0);
-    const monthTransactions = transactions.filter((transaction) => transaction.date.toISOString().slice(0, 7) === month);
-    return {
-      month,
-      maintenanceIncome,
-      otherIncome: monthTransactions
-        .filter((transaction) => transaction.type === 'INCOME')
-        .reduce((sum, transaction) => sum + amountOf(transaction.amount), 0),
-      expenses: monthTransactions
-        .filter((transaction) => transaction.type === 'EXPENSE')
-        .reduce((sum, transaction) => sum + amountOf(transaction.amount), 0)
-    };
-  });
-  res.json({
-    year,
-    totals: months.reduce(
-      (sum, month) => ({
-        maintenanceIncome: sum.maintenanceIncome + month.maintenanceIncome,
-        otherIncome: sum.otherIncome + month.otherIncome,
-        expenses: sum.expenses + month.expenses
-      }),
-      { maintenanceIncome: 0, otherIncome: 0, expenses: 0 }
-    ),
-    months
-  });
+  const { months, totals } = summarizeYear(year, payments, transactions);
+  res.json({ year, totals, months });
 }
 
 export async function getStatement(req, res) {
   await assertVisible(req);
-  const month = monthParam(req.query.month);
-  const start = new Date(`${month}-01T00:00:00.000Z`);
-  const [yearText, monthText] = month.split('-');
-  const end = new Date(Date.UTC(Number(yearText), Number(monthText), 1));
-  const [priorPayments, priorTransactions, payments, transactions] = await Promise.all([
+  const month = parseMonthParam(req.query.month);
+  const { start, end } = monthRange(month);
+  const [openingBalance, receipts, transactions] = await Promise.all([
+    getFundBalance(prisma, req.societyId, { before: start }),
     prisma.maintenancePayment.aggregate({
-      where: { status: 'RECORDED', societyId: req.societyId, paidAt: { lt: start } },
-      _sum: { amount: true }
-    }),
-    prisma.financialTransaction.findMany({
-      where: { societyId: req.societyId, date: { lt: start } },
-      select: { type: true, amount: true }
-    }),
-    prisma.maintenancePayment.findMany({
       where: { status: 'RECORDED', societyId: req.societyId, paidAt: { gte: start, lt: end } },
-      select: { amount: true }
+      _sum: { amount: true },
+      _count: true
     }),
     prisma.financialTransaction.findMany({
       where: { societyId: req.societyId, date: { gte: start, lt: end } },
       orderBy: [{ date: 'asc' }, { createdAt: 'asc' }]
     })
   ]);
-  const openingBalance = priorTransactions.reduce(
-    (sum, transaction) =>
-      sum + (transaction.type === 'INCOME' ? amountOf(transaction.amount) : -amountOf(transaction.amount)),
-    amountOf(priorPayments._sum.amount || 0)
-  );
-  const maintenanceIncome = payments.reduce((sum, payment) => sum + amountOf(payment.amount), 0);
+  const maintenanceIncome = amountOf(receipts._sum.amount);
   let balance = openingBalance + maintenanceIncome;
   const rows = [
     {
       id: `maintenance-${month}`,
       date: month,
-      title: `Maintenance received (${payments.length} payments)`,
+      title: `Maintenance received (${receipts._count} payments)`,
       type: 'maintenance',
       credit: maintenanceIncome,
       debit: 0,
       balance
     },
     ...transactions.map((transaction) => {
-      const isIncome = transaction.type === 'INCOME';
+      const isIncome = transaction.type === FINANCIAL_TRANSACTION_TYPES.INCOME;
       const amount = amountOf(transaction.amount);
       balance += isIncome ? amount : -amount;
       return {
@@ -151,12 +109,8 @@ export async function listTransactions(req, res) {
   await assertVisible(req);
   const where = { societyId: req.societyId };
   if (req.query.month) {
-    const month = monthParam(req.query.month);
-    const [year, monthNumber] = month.split('-').map(Number);
-    where.date = {
-      gte: new Date(Date.UTC(year, monthNumber - 1, 1)),
-      lt: new Date(Date.UTC(year, monthNumber, 1))
-    };
+    const { start, end } = monthRange(parseMonthParam(req.query.month));
+    where.date = { gte: start, lt: end };
   }
   const transactions = await prisma.financialTransaction.findMany({
     where,
@@ -170,32 +124,16 @@ export async function getTransaction(req, res) {
   const transaction = await prisma.financialTransaction.findFirst({
     where: { id: parseId(req.params.transactionId, 'transaction id'), societyId: req.societyId }
   });
-  if (!transaction) throw new AppError(404, 'The financial transaction could not be found.', 'TRANSACTION_NOT_FOUND');
+  if (!transaction) throw TRANSACTION_NOT_FOUND();
   res.json({ transaction: serializeTransaction(transaction) });
 }
 
 export async function createTransaction(req, res) {
   const transaction = await prisma.$transaction(async (tx) => {
     const created = await tx.financialTransaction.create({
-      data: {
-        societyId: req.societyId,
-        type: req.body.type.toUpperCase(),
-        title: req.body.title,
-        amount: req.body.amount,
-        date: new Date(`${req.body.date}T00:00:00.000Z`),
-        notes: req.body.notes,
-        createdById: req.user.id,
-        updatedById: req.user.id
-      }
+      data: { societyId: req.societyId, ...writableFields(req.body), createdById: req.user.id, updatedById: req.user.id }
     });
-    await writeAudit(tx, {
-      societyId: req.societyId,
-      actorId: req.user.id,
-      action: 'finance.transaction_created',
-      entityType: 'FinancialTransaction',
-      entityId: created.id,
-      metadata: { type: created.type, amount: amountOf(created.amount) }
-    });
+    await auditTransaction(tx, req, 'finance.transaction_created', created.id, created);
     return created;
   });
   res.status(201).json({ transaction: serializeTransaction(transaction) });
@@ -204,27 +142,16 @@ export async function createTransaction(req, res) {
 export async function updateTransaction(req, res) {
   const transactionId = parseId(req.params.transactionId, 'transaction id');
   const transaction = await prisma.$transaction(async (tx) => {
-    const existing = await tx.financialTransaction.findFirst({ where: { id: transactionId, societyId: req.societyId } });
-    if (!existing) throw new AppError(404, 'The financial transaction could not be found.', 'TRANSACTION_NOT_FOUND');
+    const existing = await tx.financialTransaction.findFirst({
+      where: { id: transactionId, societyId: req.societyId },
+      select: { id: true }
+    });
+    if (!existing) throw TRANSACTION_NOT_FOUND();
     const updated = await tx.financialTransaction.update({
       where: { id: transactionId },
-      data: {
-        type: req.body.type.toUpperCase(),
-        title: req.body.title,
-        amount: req.body.amount,
-        date: new Date(`${req.body.date}T00:00:00.000Z`),
-        notes: req.body.notes,
-        updatedById: req.user.id
-      }
+      data: { ...writableFields(req.body), updatedById: req.user.id }
     });
-    await writeAudit(tx, {
-      societyId: req.societyId,
-      actorId: req.user.id,
-      action: 'finance.transaction_updated',
-      entityType: 'FinancialTransaction',
-      entityId: transactionId,
-      metadata: { type: updated.type, amount: amountOf(updated.amount) }
-    });
+    await auditTransaction(tx, req, 'finance.transaction_updated', transactionId, updated);
     return updated;
   });
   res.json({ transaction: serializeTransaction(transaction) });
@@ -234,16 +161,9 @@ export async function deleteTransaction(req, res) {
   const transactionId = parseId(req.params.transactionId, 'transaction id');
   await prisma.$transaction(async (tx) => {
     const existing = await tx.financialTransaction.findFirst({ where: { id: transactionId, societyId: req.societyId } });
-    if (!existing) throw new AppError(404, 'The financial transaction could not be found.', 'TRANSACTION_NOT_FOUND');
+    if (!existing) throw TRANSACTION_NOT_FOUND();
     await tx.financialTransaction.delete({ where: { id: transactionId } });
-    await writeAudit(tx, {
-      societyId: req.societyId,
-      actorId: req.user.id,
-      action: 'finance.transaction_deleted',
-      entityType: 'FinancialTransaction',
-      entityId: transactionId,
-      metadata: { type: existing.type, amount: amountOf(existing.amount) }
-    });
+    await auditTransaction(tx, req, 'finance.transaction_deleted', transactionId, existing);
   });
   res.status(204).end();
 }

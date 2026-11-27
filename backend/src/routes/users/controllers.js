@@ -4,20 +4,33 @@ import { prisma } from '../../db.js';
 import { writeAudit } from '../../lib/audit.js';
 import { USER_ROLES, userSelect } from '../../lib/constants.js';
 import { AppError, parseId } from '../../lib/http.js';
+import { BCRYPT_ROUNDS } from '../../lib/security.js';
 import { serializeUser } from '../../lib/serializers.js';
+import { revokeUserSessions } from '../../services/sessions.js';
+import { requireActiveSociety } from '../../services/societyScope.js';
 
-function assertCanManageTarget(actor, target, societyId) {
-  if (!target || target.societyId !== societyId || target.role === USER_ROLES.SUPER_ADMIN) {
+/** Loads a society user the actor is allowed to manage (404 otherwise). */
+async function loadManageableUser(req, { allowSelf = true, selfError } = {}) {
+  const userId = parseId(req.params.userId, 'user id');
+  if (!allowSelf && userId === req.user.id) throw selfError;
+  const target = await prisma.user.findUnique({ where: { id: userId }, select: userSelect });
+  if (!target || target.societyId !== req.societyId || target.role === USER_ROLES.SUPER_ADMIN) {
     throw new AppError(404, 'The society user could not be found.', 'USER_NOT_FOUND');
   }
-  if (actor.role === USER_ROLES.ADMIN && target.role !== USER_ROLES.RESIDENT) {
+  if (req.user.role === USER_ROLES.ADMIN && target.role !== USER_ROLES.RESIDENT) {
     throw new AppError(403, 'Admins can manage resident accounts only.', 'FORBIDDEN');
   }
+  return userId;
 }
+
+const audit = (tx, req, action, entityId, metadata) =>
+  writeAudit(tx, { societyId: req.societyId, actorId: req.user.id, action, entityType: 'User', entityId, metadata });
 
 export async function listUsers(req, res) {
   const selectedSociety = req.get('x-society-id');
-  if (req.user.role === USER_ROLES.SUPER_ADMIN && !selectedSociety) {
+  const isSuperAdmin = req.user.role === USER_ROLES.SUPER_ADMIN;
+
+  if (isSuperAdmin && !selectedSociety) {
     const users = await prisma.user.findMany({
       where: { role: { not: USER_ROLES.SUPER_ADMIN } },
       select: { ...userSelect, society: { select: { id: true, name: true } } },
@@ -27,16 +40,9 @@ export async function listUsers(req, res) {
     return;
   }
 
-  if (req.user.role === USER_ROLES.SUPER_ADMIN) {
-    const society = await prisma.society.findUnique({ where: { id: selectedSociety }, select: { id: true, isActive: true } });
-    if (!society) throw new AppError(404, 'The selected society does not exist.', 'SOCIETY_NOT_FOUND');
-    if (!society.isActive) throw new AppError(409, 'The selected society is inactive.', 'SOCIETY_INACTIVE');
-    req.societyId = society.id;
-  } else {
-    req.societyId = req.user.societyId;
-  }
+  const societyId = isSuperAdmin ? (await requireActiveSociety(selectedSociety)).id : req.user.societyId;
   const users = await prisma.user.findMany({
-    where: { societyId: req.societyId, role: { not: USER_ROLES.SUPER_ADMIN } },
+    where: { societyId, role: { not: USER_ROLES.SUPER_ADMIN } },
     select: userSelect,
     orderBy: [{ role: 'asc' }, { name: 'asc' }]
   });
@@ -44,17 +50,19 @@ export async function listUsers(req, res) {
 }
 
 export async function createUser(req, res) {
+  const isAdmin = req.body.role === 'admin';
   const societyId =
-    req.user.role === USER_ROLES.SUPER_ADMIN
-      ? req.body.societyId || req.get('x-society-id')
-      : req.user.societyId;
+    req.user.role === USER_ROLES.SUPER_ADMIN ? req.body.societyId || req.get('x-society-id') : req.user.societyId;
   if (!societyId) throw new AppError(400, 'Select a society with the X-Society-Id header.', 'SOCIETY_SCOPE_REQUIRED');
   if (req.user.role === USER_ROLES.ADMIN && req.body.role !== 'resident')
     throw new AppError(403, 'Admins can create resident accounts only.', 'FORBIDDEN');
-  const society = await prisma.society.findFirst({ where: { id: societyId, isActive: true } });
+
+  const [society, passwordHash] = await Promise.all([
+    prisma.society.findFirst({ where: { id: societyId, isActive: true }, select: { id: true } }),
+    bcrypt.hash(req.body.password, BCRYPT_ROUNDS)
+  ]);
   if (!society) throw new AppError(404, 'The selected society does not exist or is inactive.', 'SOCIETY_NOT_FOUND');
 
-  const passwordHash = await bcrypt.hash(req.body.password, 12);
   const user = await prisma.$transaction(async (tx) => {
     const created = await tx.user.create({
       data: {
@@ -62,8 +70,8 @@ export async function createUser(req, res) {
         name: req.body.name,
         email: req.body.email,
         passwordHash,
-        role: req.body.role === 'admin' ? USER_ROLES.ADMIN : USER_ROLES.RESIDENT,
-        title: req.body.role === 'admin' ? req.body.title : 'Resident',
+        role: isAdmin ? USER_ROLES.ADMIN : USER_ROLES.RESIDENT,
+        title: isAdmin ? req.body.title : 'Resident',
         apartment: req.body.apartment,
         phone: req.body.phone
       },
@@ -94,83 +102,54 @@ export async function getUser(req, res) {
 }
 
 export async function updateOwnProfile(req, res) {
-  const user = await prisma.user.update({
-    where: { id: req.user.id },
-    data: req.body,
-    select: userSelect
-  });
+  const user = await prisma.user.update({ where: { id: req.user.id }, data: req.body, select: userSelect });
   res.json({ user: serializeUser(user) });
 }
 
 export async function updateUser(req, res) {
-  const userId = parseId(req.params.userId, 'user id');
-  const target = await prisma.user.findUnique({ where: { id: userId }, select: userSelect });
-  assertCanManageTarget(req.user, target, req.societyId);
+  const userId = await loadManageableUser(req);
   const user = await prisma.user.update({ where: { id: userId }, data: req.body, select: userSelect });
   res.json({ user: serializeUser(user) });
 }
 
 export async function updateUserAccess(req, res) {
-  const userId = parseId(req.params.userId, 'user id');
-  if (userId === req.user.id) throw new AppError(400, 'You cannot change your own account access.', 'SELF_ACCESS_CHANGE');
-  const target = await prisma.user.findUnique({ where: { id: userId }, select: userSelect });
-  assertCanManageTarget(req.user, target, req.societyId);
+  const userId = await loadManageableUser(req, {
+    allowSelf: false,
+    selfError: new AppError(400, 'You cannot change your own account access.', 'SELF_ACCESS_CHANGE')
+  });
+  const { isActive } = req.body;
   const user = await prisma.$transaction(async (tx) => {
-    const updated = await tx.user.update({
-      where: { id: userId },
-      data: { isActive: req.body.isActive },
-      select: userSelect
-    });
-    if (!req.body.isActive) {
-      await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
-    }
-    await writeAudit(tx, {
-      societyId: req.societyId,
-      actorId: req.user.id,
-      action: req.body.isActive ? 'user.activated' : 'user.deactivated',
-      entityType: 'User',
-      entityId: userId
-    });
+    const updated = await tx.user.update({ where: { id: userId }, data: { isActive }, select: userSelect });
+    if (!isActive) await revokeUserSessions(userId, tx);
+    await audit(tx, req, isActive ? 'user.activated' : 'user.deactivated', userId);
     return updated;
   });
   res.json({ user: serializeUser(user) });
 }
 
 export async function resetUserPassword(req, res) {
-  const userId = parseId(req.params.userId, 'user id');
-  if (userId === req.user.id) throw new AppError(400, 'Use the change-password endpoint for your own account.', 'SELF_PASSWORD_RESET');
-  const target = await prisma.user.findUnique({ where: { id: userId }, select: userSelect });
-  assertCanManageTarget(req.user, target, req.societyId);
-  const passwordHash = await bcrypt.hash(req.body.password, 12);
+  const userId = await loadManageableUser(req, {
+    allowSelf: false,
+    selfError: new AppError(400, 'Use the change-password endpoint for your own account.', 'SELF_PASSWORD_RESET')
+  });
+  const passwordHash = await bcrypt.hash(req.body.password, BCRYPT_ROUNDS);
   await prisma.$transaction(async (tx) => {
     await tx.user.update({ where: { id: userId }, data: { passwordHash, passwordChangedAt: new Date() } });
-    await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
-    await writeAudit(tx, {
-      societyId: req.societyId,
-      actorId: req.user.id,
-      action: 'user.password_reset',
-      entityType: 'User',
-      entityId: userId
-    });
+    await revokeUserSessions(userId, tx);
+    await audit(tx, req, 'user.password_reset', userId);
   });
   res.status(204).end();
 }
 
 export async function deactivateUser(req, res) {
-  const userId = parseId(req.params.userId, 'user id');
-  if (userId === req.user.id) throw new AppError(400, 'You cannot deactivate your own account.', 'SELF_DEACTIVATION');
-  const target = await prisma.user.findUnique({ where: { id: userId }, select: userSelect });
-  assertCanManageTarget(req.user, target, req.societyId);
+  const userId = await loadManageableUser(req, {
+    allowSelf: false,
+    selfError: new AppError(400, 'You cannot deactivate your own account.', 'SELF_DEACTIVATION')
+  });
   await prisma.$transaction(async (tx) => {
-    await tx.user.update({ where: { id: userId }, data: { isActive: false } });
-    await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
-    await writeAudit(tx, {
-      societyId: req.societyId,
-      actorId: req.user.id,
-      action: 'user.deactivated',
-      entityType: 'User',
-      entityId: userId
-    });
+    await tx.user.update({ where: { id: userId }, data: { isActive: false }, select: { id: true } });
+    await revokeUserSessions(userId, tx);
+    await audit(tx, req, 'user.deactivated', userId);
   });
   res.status(204).end();
 }

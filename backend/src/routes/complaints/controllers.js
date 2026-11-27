@@ -2,25 +2,28 @@ import { prisma } from '../../db.js';
 import { writeAudit } from '../../lib/audit.js';
 import { USER_ROLES } from '../../lib/constants.js';
 import { AppError, parseId } from '../../lib/http.js';
+import { mapComplaintStatus, mapComplaintType } from '../../lib/mappings.js';
 import { serializeComplaint } from '../../lib/serializers.js';
-import { mapComplaintStatus, mapComplaintType } from '../../lib/validation.js';
+
+const residentSelect = { select: { id: true, name: true, apartment: true } };
+const isResident = (req) => req.user.role === USER_ROLES.RESIDENT;
+/** Admins also see who raised the request. */
+const present = (req, complaint) => ({
+  ...serializeComplaint(complaint),
+  ...(!isResident(req) ? { resident: complaint.resident } : {})
+});
 
 export async function listComplaints(req, res) {
   const where = {
     societyId: req.societyId,
-    ...(req.user.role === USER_ROLES.RESIDENT ? { userId: req.user.id } : {})
+    ...(isResident(req) ? { userId: req.user.id } : {})
   };
   const complaints = await prisma.complaint.findMany({
     where,
-    include: { resident: { select: { id: true, name: true, apartment: true } } },
+    include: { resident: residentSelect },
     orderBy: { createdAt: 'desc' }
   });
-  res.json({
-    complaints: complaints.map((complaint) => ({
-      ...serializeComplaint(complaint),
-      ...(req.user.role !== USER_ROLES.RESIDENT ? { resident: complaint.resident } : {})
-    }))
-  });
+  res.json({ complaints: complaints.map((complaint) => present(req, complaint)) });
 }
 
 export async function getComplaint(req, res) {
@@ -28,17 +31,12 @@ export async function getComplaint(req, res) {
     where: {
       id: parseId(req.params.complaintId, 'complaint id'),
       societyId: req.societyId,
-      ...(req.user.role === USER_ROLES.RESIDENT ? { userId: req.user.id } : {})
+      ...(isResident(req) ? { userId: req.user.id } : {})
     },
-    include: { resident: { select: { id: true, name: true, apartment: true } } }
+    include: { resident: residentSelect }
   });
   if (!complaint) throw new AppError(404, 'The complaint or suggestion could not be found.', 'COMPLAINT_NOT_FOUND');
-  res.json({
-    complaint: {
-      ...serializeComplaint(complaint),
-      ...(req.user.role !== USER_ROLES.RESIDENT ? { resident: complaint.resident } : {})
-    }
-  });
+  res.json({ complaint: present(req, complaint) });
 }
 
 export async function createComplaint(req, res) {
