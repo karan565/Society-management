@@ -69,16 +69,23 @@ export function downloadMaintenanceReceipt(bill, resident, society) {
     '0.86 0.89 0.92 RG 40 95 515 665 re S',
     '0.10 0.29 0.43 rg 40 675 515 125 re f',
     '0.18 0.45 0.48 RG 72 717 48 48 re S',
-    text((ascii(societyName).charAt(0) || 'S').toUpperCase(), 89, 731, 20, 'F2', '1 1 1'),
-    text(societyName, 137, 756, societyNameSize, 'F2', '1 1 1')
+    text((ascii(societyName).charAt(0) || 'S').toUpperCase(), 89, 731, 20, 'F2', '1 1 1')
   ];
 
-  addressLines.forEach((line, index) => {
-    commands.push(text(line, 137, 738 - index * 12, 9, 'F1', '0.86 0.91 0.95'));
+  // Name, optional address and subtitle form one block, vertically centred beside the logo box and PAID badge.
+  const headerLines = [
+    { value: societyName, size: societyNameSize, font: 'F2', color: '1 1 1', height: societyNameSize * 1.2 },
+    ...addressLines.map((value) => ({ value, size: 9, font: 'F1', color: '0.86 0.91 0.95', height: 12 })),
+    { value: 'MAINTENANCE PAYMENT RECEIPT', size: 9, font: 'F2', color: '0.86 0.91 0.95', height: 12 }
+  ];
+  const blockHeight = headerLines.reduce((sum, line) => sum + line.height, 0) + (headerLines.length - 1) * 3;
+  let lineTop = 103 - blockHeight / 2; // distance from the page top (842 - 741 box centre = 101, +2 for glyph offset)
+  headerLines.forEach((line) => {
+    commands.push(text(line.value, 137, (842 - lineTop - line.size * 0.78).toFixed(2), line.size.toFixed(2), line.font, line.color));
+    lineTop += line.height + 3;
   });
 
   commands.push(
-    text('MAINTENANCE PAYMENT RECEIPT', 137, 697, 9, 'F2', '0.86 0.91 0.95'),
     '0.13 0.48 0.38 rg 467 729 66 25 re f',
     text('PAID', 485, 738, 10, 'F2', '1 1 1'),
     text('PAYMENT RECEIPT', 64, 645, 9, 'F2', '0.40 0.46 0.53'),

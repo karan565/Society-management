@@ -98,12 +98,19 @@ export function drawReceipt(doc, data) {
     rect(40, 675, 515, 125, COLOR.header);
     rect(72, 717, 48, 48, null, COLOR.logoBorder);
     text((societyName.charAt(0) || 'S').toUpperCase(), 72, 731, { size: 20, bold: true, color: COLOR.white, width: 48, align: 'center' });
+    // Name, optional address and subtitle form one block, vertically centred on the logo box and PAID badge (centre y = 101).
     const nameSize = Math.min(18, 318 / (Math.max(1, societyName.length) * 0.52));
-    text(societyName, 137, 756, { size: nameSize, bold: true, color: COLOR.white });
-    wrapText(data.address, 68).slice(0, 2).forEach((line, index) => {
-        text(line, 137, 738 - index * 12, { size: 9, color: COLOR.light });
-    });
-    text('MAINTENANCE PAYMENT RECEIPT', 137, 697, { size: 9, bold: true, color: COLOR.light });
+    const headerLines = [
+        { value: societyName, size: nameSize, bold: true, color: COLOR.white, height: nameSize * 1.2 },
+        ...wrapText(data.address, 68).slice(0, 2).map((value) => ({ value, size: 9, color: COLOR.light, height: 12 })),
+        { value: 'MAINTENANCE PAYMENT RECEIPT', size: 9, bold: true, color: COLOR.light, height: 12 }
+    ];
+    const blockHeight = headerLines.reduce((sum, line) => sum + line.height, 0) + (headerLines.length - 1) * 3;
+    let lineTop = 103 - blockHeight / 2; // +2: glyphs sit slightly above their line box
+    for (const line of headerLines) {
+        text(line.value, 137, PAGE_H - lineTop - line.size * 0.78, line);
+        lineTop += line.height + 3;
+    }
     rect(467, 729, 66, 25, COLOR.paid);
     text('PAID', 467, 738, { size: 10, bold: true, color: COLOR.white, width: 66, align: 'center' });
 
