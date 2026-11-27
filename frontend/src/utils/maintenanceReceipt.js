@@ -124,12 +124,12 @@ export function downloadMaintenanceReceipt(bill, resident, society) {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /ProcSet [/PDF /Text] /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
     `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`
   ];
-  let pdfDocument = '%PDF-1.4\n';
+  let pdfDocument = '%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'; // binary marker: tells mobile viewers/uploaders this is a binary file
   const offsets = [0];
   objects.forEach((object, index) => {
     offsets.push(pdfDocument.length);
@@ -142,12 +142,15 @@ export function downloadMaintenanceReceipt(bill, resident, society) {
   });
   pdfDocument += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
 
-  const url = URL.createObjectURL(new Blob([pdfDocument], { type: 'application/pdf' }));
+  // Write raw bytes (latin1) so offsets stay exact; a string Blob would UTF-8 encode the binary marker.
+  const bytes = Uint8Array.from(pdfDocument, (char) => char.charCodeAt(0) & 0xff);
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
   const link = window.document.createElement('a');
   link.href = url;
   link.download = `${receiptNo}.pdf`;
   window.document.body.appendChild(link);
   link.click();
   link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // Mobile browsers start the download asynchronously; revoking after 1s can leave an empty/blank file.
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

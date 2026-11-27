@@ -1,7 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import PDFDocument from 'pdfkit';
 import { Router } from 'express';
+import { PAYMENT_METHOD_TO_UI } from '../../lib/mappings.js';
 import { resolveEmailConfig } from './config.js';
+import { drawReceipt } from './receiptPdf.js';
 
 function signatureFor(secret, receiptNo, userId, expiry) {
   return createHmac('sha256', secret)
@@ -31,12 +33,6 @@ function validSignature(config, receiptNo, userId, expiry, signature, now = Date
   const expected = Buffer.from(signatureFor(config.receiptSecret, receiptNo, userId, expirySeconds), 'hex');
   const supplied = Buffer.from(signature, 'hex');
   return supplied.length === expected.length && timingSafeEqual(supplied, expected);
-}
-
-function amountText(amount) {
-  if (amount === null || amount === undefined) return '—';
-  const number = Number(amount);
-  return Number.isFinite(number) ? number.toFixed(2) : String(amount);
 }
 
 async function findReceiptRecords(prisma, receiptNo) {
@@ -81,35 +77,28 @@ export function createReceiptPdfRouter({ prisma, config = {} }) {
         : null;
 
       const record = payment ?? bill;
-      const doc = new PDFDocument({ size: 'A4', margin: 56 });
+      const doc = new PDFDocument({ size: 'A4', margin: 0 });
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader(
         'Content-Disposition',
         `attachment; filename="receipt-${receiptNo.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf"`
       );
       doc.pipe(res);
-      doc.fontSize(22).text(resolved.templatesConfig.brand.name, { align: 'center' });
-      doc.moveDown().fontSize(18).text('Payment receipt', { align: 'center' });
-      doc.moveDown(2);
-      const fields = [
-        ['Receipt number', receiptNo],
-        ['Resident', user.name],
-        ['Email', user.email],
-        ['Society', society?.name ?? ''],
-        ['Apartment', user.apartment ?? ''],
-        ['Maintenance period', record.month ?? ''],
-        ['Amount', amountText(record.amount)],
-        ['Payment method', record.method ?? record.paymentMethod ?? ''],
-        ['Payment date', (record.paidAt ?? record.paymentDate ?? record.createdAt)?.toISOString?.().slice(0, 10) ?? ''],
-        ['Reference', record.reference ?? record.paymentReference ?? '']
-      ];
-      for (const [label, value] of fields) {
-        doc.font('Helvetica-Bold').fontSize(11).text(`${label}: `, { continued: true });
-        doc.font('Helvetica').text(String(value));
-        doc.moveDown(0.5);
-      }
-      doc.moveDown().fontSize(9).fillColor('#667085')
-        .text('This receipt was generated electronically.', { align: 'center' });
+      drawReceipt(doc, {
+        receiptNo,
+        month: record.month,
+        amount: record.amount,
+        paidAt: record.paidAt ?? record.paymentDate ?? record.createdAt,
+        method: PAYMENT_METHOD_TO_UI[payment?.method ?? bill?.paymentMethod] ?? '',
+        reference: payment?.reference || bill?.paymentReference || '',
+        notes: payment?.notes || bill?.paymentNotes || '',
+        acceptedBy: bill?.paymentAcceptedByName || '',
+        residentName: user.name,
+        apartment: user.apartment,
+        email: user.email,
+        societyName: society?.name,
+        address: society?.address
+      });
       doc.end();
     } catch (error) {
       console.error(`Unable to generate receipt ${receiptNo}: ${error.message}`);
