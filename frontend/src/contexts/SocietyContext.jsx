@@ -77,9 +77,9 @@ export function SocietyProvider({ children }) {
     setIsInitializing(true);
     setInitializationError('');
     try {
-      await withApiActivity('Checking your Session…', async () => {
-        const session = await refreshSession('Checking your session…');
-        await loadWorkspace(session.user, getStoredSocietyId(session.user), 'Checking your session…');
+      await withApiActivity('Loading…', async () => {
+        const session = await refreshSession('Loading…');
+        await loadWorkspace(session.user, getStoredSocietyId(session.user), 'Loading…');
         setCurrentUser(session.user);
       });
     } catch (error) {

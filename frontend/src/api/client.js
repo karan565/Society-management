@@ -58,7 +58,7 @@ async function send(path, options = {}, token = accessToken) {
   return responseBody;
 }
 
-export function refreshSession(loadingMessage = 'Checking your session…') {
+export function refreshSession(loadingMessage = 'Loading…') {
   return trackApiRequest(async () => {
     if (!refreshInFlight) {
       refreshInFlight = send('/auth/refresh', { method: 'POST' }, null)
