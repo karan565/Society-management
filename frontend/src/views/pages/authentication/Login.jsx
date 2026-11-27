@@ -13,6 +13,7 @@ import Box from '@mui/material/Box';
 import { IconBuildingCommunity } from '@tabler/icons-react';
 import { useSociety } from 'contexts/SocietyContext';
 import { APP_NAME } from 'appName';
+import PasswordField from 'ui-component/PasswordField';
 
 export default function Login() {
   const { currentUser, login, isInitializing, initializationError, retryInitialization } = useSociety();
@@ -93,9 +94,8 @@ export default function Login() {
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                 />
-                <TextField
+                <PasswordField
                   label="Password"
-                  type="password"
                   autoComplete="current-password"
                   required
                   fullWidth

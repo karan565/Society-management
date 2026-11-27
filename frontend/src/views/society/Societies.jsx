@@ -15,6 +15,7 @@ import Typography from '@mui/material/Typography';
 
 import { USER_ROLES } from 'common/constants';
 import { useSociety } from 'contexts/SocietyContext';
+import PasswordField from 'ui-component/PasswordField';
 
 const blankForm = {
   name: '',
@@ -131,7 +132,7 @@ export default function Societies() {
               <Typography variant="subtitle1" sx={{ pt: 1 }}>First chairperson</Typography>
               <TextField label="Chairperson name" required value={form.chairmanName} onChange={(event) => setForm({ ...form, chairmanName: event.target.value })} />
               <TextField label="Chairperson email" type="email" required value={form.chairmanEmail} onChange={(event) => setForm({ ...form, chairmanEmail: event.target.value })} />
-              <TextField label="Temporary password" type="password" required inputProps={{ minLength: 8 }} helperText="At least 8 characters." value={form.chairmanPassword} onChange={(event) => setForm({ ...form, chairmanPassword: event.target.value })} />
+              <PasswordField label="Temporary password" required inputProps={{ minLength: 8 }} helperText="At least 8 characters." value={form.chairmanPassword} onChange={(event) => setForm({ ...form, chairmanPassword: event.target.value })} />
             </Stack>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2 }}>

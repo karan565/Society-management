@@ -22,6 +22,7 @@ import MainCard from 'ui-component/cards/MainCard';
 import ResponsiveTable from 'ui-component/ResponsiveTable';
 import { USER_ROLE_LABELS, USER_ROLES } from 'common/constants';
 import { useSociety } from 'contexts/SocietyContext';
+import PasswordField from 'ui-component/PasswordField';
 
 const emptyMember = { name: '', email: '', role: USER_ROLES.RESIDENT, title: '', apartment: '', phone: '', password: '' };
 const apartmentCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -163,13 +164,13 @@ export default function Members() {
                       />
                       {(currentUser.role === USER_ROLES.SUPER_ADMIN ||
                         (currentUser.role === USER_ROLES.ADMIN && user.role === USER_ROLES.RESIDENT)) && (
-                        <Switch
-                          checked={user.isActive !== false}
-                          onChange={() => handleToggleActive(user)}
-                          color="success"
-                          inputProps={{ 'aria-label': `Set ${user.name} account ${user.isActive === false ? 'active' : 'inactive'}` }}
-                        />
-                      )}
+                          <Switch
+                            checked={user.isActive !== false}
+                            onChange={() => handleToggleActive(user)}
+                            color="success"
+                            inputProps={{ 'aria-label': `Set ${user.name} account ${user.isActive === false ? 'active' : 'inactive'}` }}
+                          />
+                        )}
                     </Stack>
                   </TableCell>
                   <TableCell>
@@ -242,9 +243,8 @@ export default function Members() {
                 />
               )}
               <TextField label="Phone number" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
-              <TextField
+              <PasswordField
                 label="Temporary password"
-                type="password"
                 required
                 inputProps={{ minLength: 8 }}
                 value={form.password}
@@ -269,9 +269,8 @@ export default function Members() {
             <Stack spacing={2} sx={{ pt: 1 }}>
               {error && <Alert severity="error">{error}</Alert>}
               <Typography color="text.secondary">Set a temporary password for {selectedUser?.name}.</Typography>
-              <TextField
+              <PasswordField
                 label="New password"
-                type="password"
                 required
                 inputProps={{ minLength: 8 }}
                 value={newPassword}

@@ -4,12 +4,12 @@ import { useNavigate } from 'react-router-dom';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
 import { USER_ROLES } from 'common/constants';
 import MainCard from 'ui-component/cards/MainCard';
 import { useSociety } from 'contexts/SocietyContext';
+import PasswordField from 'ui-component/PasswordField';
 
 export default function Account() {
   const { currentUser, changePassword } = useSociety();
@@ -84,24 +84,21 @@ export default function Account() {
         <form onSubmit={handleSubmit}>
           <Stack spacing={2} sx={{ maxWidth: 480 }}>
             {error && <Alert severity="error">{error}</Alert>}
-            <TextField
+            <PasswordField
               label="Current password"
-              type="password"
               required
               value={currentPassword}
               onChange={(event) => setCurrentPassword(event.target.value)}
             />
-            <TextField
+            <PasswordField
               label="New password"
-              type="password"
               required
               inputProps={{ minLength: 8 }}
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}
             />
-            <TextField
+            <PasswordField
               label="Confirm new password"
-              type="password"
               required
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
